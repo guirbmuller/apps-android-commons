@@ -1,0 +1,34 @@
+name: Locate Android constants after clearing selected baseline entries
+on:
+  push:
+    branches: [checks/commons-findings-7729]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to ddcfd112e
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/commons-app/apps-android-commons.git ddcfd112e30dd5db012a87d8fc8be613d8571ebb
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare local settings for the Android build
+        working-directory: source
+        run: |
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+      - name: Identify findings after removing only the 24 baseline entries
+        working-directory: source
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --max-workers=2 :app:detekt 2>&1 | tee ../detekt-base.txt || grep -q 'MagicNumber' ../detekt-base.txt
