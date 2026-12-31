@@ -1,0 +1,51 @@
+name: Check named constants and launch Commons Beta Debug
+on:
+  push:
+    branches: [checks/commons-7729]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to ddcfd112e
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/commons-app/apps-android-commons.git ddcfd112e30dd5db012a87d8fc8be613d8571ebb
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare local settings for the Android build
+        working-directory: source
+        run: |
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+      - name: Run quality checks, Beta Debug tests and assemble the app
+        working-directory: source
+        run: ./gradlew --no-daemon --max-workers=2 :app:ktlintCheck :app:detekt :app:testBetaDebugUnitTest :app:assembleBetaDebug --continue --stacktrace
+      - name: Enable KVM on the runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4ci.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch Beta Debug in the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          arch: x86_64
+          api-level: 35
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb shell getprop ro.build.version.sdk
+            adb install -r "$(find source/app/build/outputs/apk/beta/debug -type f -name '*.apk' -print -quit)"
+            adb shell monkey -p fr.free.nrw.commons.beta -c android.intent.category.LAUNCHER 1
+            sleep 8
+            adb shell pidof fr.free.nrw.commons.beta
+            adb shell dumpsys activity activities | grep -iE '(ResumedActivity|topResumedActivity).*fr.free.nrw.commons.beta'
